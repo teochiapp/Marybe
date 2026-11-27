@@ -44,6 +44,13 @@ test('búsqueda por marca (ej. Givenchy) filtra nombre, marca, subcategoria y ti
     .filter(url => url.pathname.endsWith('/api/productos'));
   expect(productCalls.length).toBeGreaterThanOrEqual(2);
 
+  const catalogUrl = productCalls.find(url => url.searchParams.has('populate[portada][fields][0]'));
+  expect(catalogUrl).toBeDefined();
+  expect(catalogUrl.searchParams.has('populate')).toBe(false);
+  expect(catalogUrl.searchParams.get('populate[variantes][populate][portada][fields][0]')).toBe('url');
+  expect(catalogUrl.searchParams.get('populate[variantes][populate][portada][fields][1]')).toBe('formats');
+  expect(catalogUrl.searchParams.has('populate[galeria]')).toBe(false);
+
   for (const url of productCalls) {
     const p = url.searchParams;
     expect(p.has('filters[nombre][$containsi]')).toBe(false);

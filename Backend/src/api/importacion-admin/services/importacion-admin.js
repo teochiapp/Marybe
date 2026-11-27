@@ -1220,8 +1220,7 @@ async function ejecutarUpsert(
         clasificaciones: clasificacionesData,
       };
 
-      // En MODO PROVEEDOR, también actualizamos los campos de categoría, visibilidad y SKU
-      // si el usuario los completó en el Excel (celdas no vacías).
+      // En MODO PROVEEDOR tambien actualizamos ficha, categoria, visibilidad y SKU.
       if (isPartialUpdate) {
         for (const field of ['marca', 'descripcion', 'especificaciones', 'caracteristicas']) {
           if (Object.prototype.hasOwnProperty.call(p, field)) productoData[field] = p[field] || '';
@@ -1230,12 +1229,11 @@ async function ejecutarUpsert(
         if (primeraClasif.seccion)      productoData.seccion      = primeraClasif.seccion;
         if (primeraClasif.subcategoria) productoData.subcategoria = primeraClasif.subcategoria;
         productoData.tipo = primeraClasif.tipo || '';
-        // Nombre y SKU: actualizar si la celda tiene valor
+        // Nombre: actualizar si la celda tiene valor. SKU: permitir borrar su contenido.
         const nombreVal = (p.nombre || '').trim();
         if (nombreVal) productoData.nombre = nombreVal;
 
-        const skuVal = (p.sku || '').trim();
-        if (skuVal) productoData.sku = skuVal;
+        productoData.sku = (p.sku || '').trim();
 
         // Publicado y Destacado: usar parseBoolean para manejar todos los formatos posibles
         // (SI/NO, TRUE/FALSE, true/false, 1/0, SÍ, etc.)

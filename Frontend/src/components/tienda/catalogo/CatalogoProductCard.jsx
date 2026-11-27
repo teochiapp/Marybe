@@ -27,6 +27,13 @@ const formatPrice = (price) => {
   return '$' + Number(price).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 };
 
+const getCardImageUrl = (portada, strapiUrl) => {
+  const media = portada?.data?.attributes || portada?.data || portada?.attributes || portada;
+  const path = media?.formats?.small?.url || media?.formats?.medium?.url || media?.formats?.thumbnail?.url || media?.url;
+  if (!path) return null;
+  return /^(https?:)?\/\//i.test(path) ? path : `${strapiUrl.replace(/\/$/, '')}/${path.replace(/^\//, '')}`;
+};
+
 const getProductTag = (producto) => {
   if (producto.caracteristicas) {
     return { label: producto.caracteristicas.split('|')[0].trim(), bg: '#FAF0F0', color: 'var(--color-bordo-secundario)' };
@@ -343,6 +350,8 @@ export default function CatalogoProductCard({ product, strapiUrl }) {
   const initialSizeVal = mainV?.volumen || sizes[0];
   const initialSizeIdx = sizes.indexOf(initialSizeVal) !== -1 ? sizes.indexOf(initialSizeVal) : 0;
 
+  const [hasSelectedVariant, setHasSelectedVariant] = useState(false);
+  const [failedImageUrls, setFailedImageUrls] = useState(() => new Set());
   const [selectedColor, setSelectedColor] = useState(initialColor);
   const [selectedSize, setSelectedSize] = useState(initialSizeIdx);
 
@@ -370,13 +379,12 @@ export default function CatalogoProductCard({ product, strapiUrl }) {
   const currentPriceVal = tieneOferta ? offerPrice : price;
   const calcDescuento = tieneOferta ? Math.round((1 - offerPrice / price) * 100) : descuento;
 
-  // Imagen de portada
-  let imgUrl = null;
-  if (attrs.portada?.data?.attributes?.url) {
-    imgUrl = `${strapiUrl}${attrs.portada.data.attributes.url}`;
-  } else if (attrs.portada?.url) {
-    imgUrl = `${strapiUrl}${attrs.portada.url}`;
-  }
+  const coverUrl = getCardImageUrl(attrs.portada, strapiUrl);
+  const variantImageUrl = hasSelectedVariant ? getCardImageUrl(activeVariant?.portada, strapiUrl) : null;
+  const requestedImageUrl = variantImageUrl || coverUrl;
+  const imgUrl = failedImageUrls.has(requestedImageUrl)
+    ? (failedImageUrls.has(coverUrl) ? null : coverUrl)
+    : requestedImageUrl;
 
   const visualTag = getProductTag(attrs);
 
@@ -416,7 +424,14 @@ export default function CatalogoProductCard({ product, strapiUrl }) {
         </HeartContainer>
 
         {imgUrl ? (
-          <img className="product-img" src={imgUrl} alt={nombre} />
+          <img
+            className="product-img"
+            src={imgUrl}
+            alt={nombre}
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailedImageUrls(previous => new Set(previous).add(imgUrl))}
+          />
         ) : (
           <svg viewBox="0 0 24 24" fill="#EAE7E0" style={{ width: '80px', height: '80px', opacity: 0.7 }}>
             <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" />
@@ -432,10 +447,10 @@ export default function CatalogoProductCard({ product, strapiUrl }) {
           compact={true}
           coloresUnicos={coloresUnicos}
           selectedColor={selectedColor}
-          onColorSelect={setSelectedColor}
+          onColorSelect={(color) => { setHasSelectedVariant(true); setSelectedColor(color); }}
           sizes={sizes}
           selectedSize={selectedSize}
-          onSizeSelect={setSelectedSize}
+          onSizeSelect={(size) => { setHasSelectedVariant(true); setSelectedSize(size); }}
           tieneColores={tieneColores}
           tieneVariantesTam={tieneVariantesTam}
           variantes={variantes}

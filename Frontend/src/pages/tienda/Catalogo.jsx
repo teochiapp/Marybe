@@ -462,7 +462,12 @@ export default function Catalogo() {
       const params = new URLSearchParams();
       params.set('pagination[page]', activePage);
       params.set('pagination[pageSize]', PAGE_SIZE);
-      params.set('populate', '*');
+      params.set('populate[portada][fields][0]', 'url');
+      params.set('populate[portada][fields][1]', 'formats');
+      params.set('populate[variantes][populate][portada][fields][0]', 'url');
+      params.set('populate[variantes][populate][portada][fields][1]', 'formats');
+      params.set('populate[categoria]', 'true');
+      params.set('populate[clasificaciones]', 'true');
       params.set('filters[publicado][$eq]', 'true');
 
       if (activeSort === 'precio:asc') {

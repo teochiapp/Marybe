@@ -57,6 +57,9 @@ function fixture(options = {}) {
         async create({ data }) { state.creates.push(data); return data; },
       };
       if (uid === CATEGORIA) return {
+        async findOne({ documentId }) {
+          return state.categories.find(c => c.documentId === documentId) || null;
+        },
         async findMany({ filters }) {
           return state.categories.filter(c => c.nombre === filters.nombre.$eq && c.seccion === filters.seccion.$eq);
         },
@@ -660,6 +663,28 @@ test('planilla de proveedor actualiza sku, publicado y destacado y permite SKUs 
   assert.equal(resCreate.errores, 0, resCreate.erroresList.join('; '));
   assert.equal(resCreate.creados, 2);
   assert.deepEqual(state.creates.map(c => c.id_original), ['NUEVO-1', 'NUEVO-2']);
+});
+
+test('planilla de proveedor borra el SKU del producto cuando la celda queda vacía sin modificar los SKU de variantes', async () => {
+  for (const valorVacio of [null, '', '   ']) {
+    const { state, strapi } = fixture();
+    const skuVariantes = state.product.variantes.map(v => [v.id_original, v.sku_ean]);
+    const wb = await supplierWorkbook(strapi);
+    wb.getWorksheet('\ud83d\udcb2 Precios por Proveedor').getCell(4, 2).value = valorVacio;
+
+    const resultado = await importWorkbook(strapi, wb);
+    assert.equal(resultado.errores, 0, resultado.erroresList.join('; '));
+    assert.ok(state.updates.some(data => data.sku === ''));
+    assert.equal(state.product.sku, '');
+    assert.deepEqual(state.product.variantes.map(v => [v.id_original, v.sku_ean]), skuVariantes);
+
+    const exportado = await supplierWorkbook(strapi);
+    assert.equal(exportado.getWorksheet('\ud83d\udcb2 Precios por Proveedor').getCell(4, 2).value || '', '');
+    const reimportado = await importWorkbook(strapi, exportado);
+    assert.equal(reimportado.errores, 0, reimportado.erroresList.join('; '));
+    assert.equal(reimportado.actualizados, 0);
+    assert.equal(state.product.sku, '');
+  }
 });
 
 test('exportacion deduplica solo clones exactos, reasigna duplicados intra-producto sin tocar otros productos y valida unicidad intra-producto', async () => {
