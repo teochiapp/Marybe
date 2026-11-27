@@ -245,6 +245,7 @@ module.exports = {
           errores:                 resultado.errores,
           erroresList:             resultado.erroresList,
           padresConvertidos:       resultado.padresConvertidos || [],
+          conversionesPendientes:  resultado.conversionesPendientes || [],
           tiempoSegundos:          resultado.tiempoSegundos,
           log:                     resultado.log,
         },
@@ -557,11 +558,21 @@ module.exports = {
     }
   },
 
-  /**
-   * POST /api/importacion-admin/eliminar-padres-migrados
-   * Elimina productos padre viejos que ya fueron convertidos en variantes.
-   * No borra archivos de la Media Library (las variantes conservan la imagen).
-   */
+  async confirmarConversion(ctx) {
+    if (!verificarAdminImportacion(ctx)) return ctx.unauthorized('No autenticado.');
+    if (ctx.request.body?.confirmar !== true) return ctx.badRequest('Debés confirmar la conversión revisada.');
+    try {
+      const servicio = strapi.service('api::importacion-admin.importacion-admin');
+      const conversion = await servicio.confirmarConversion(strapi, ctx.request.body.conversion);
+      return ctx.send({ ok: true, conversion });
+    } catch (err) {
+      if (err.status === 400 || err.status === 409) return ctx.throw(err.status, err.message);
+      strapi.log.error(`[ImportAdmin] Error confirmando conversión: ${err.message}`);
+      return ctx.internalServerError('No se pudo confirmar la conversión.');
+    }
+  },
+
+  // El borrado requiere una conversión confirmada y conserva el archivo en Media Library.
   async eliminarPadresMigrados(ctx) {
     if (!verificarAdminImportacion(ctx)) {
       return ctx.unauthorized('No autenticado.');
@@ -583,6 +594,20 @@ module.exports = {
 
     for (const documentId of documentIds) {
       try {
+        const recibo = ctx.request.body?.recibos?.[documentId];
+        const { getJwtSecret } = require('../../../utils/admin-auth');
+        let prueba;
+        try {
+          prueba = require('jsonwebtoken').verify(recibo || '', getJwtSecret(strapi));
+        } catch {
+          throw new Error('Primero confirmá la conversión de este producto.');
+        }
+        if (prueba.purpose !== 'conversion-confirmada' || prueba.origen !== documentId || prueba.destino === documentId) {
+          throw new Error('La confirmación no corresponde a este producto.');
+        }
+        const destino = await docs.findOne({ documentId: prueba.destino, status: 'published', populate: ['variantes', 'variantes.portada'] });
+        const variante = destino?.variantes?.find(v => v.id_original === prueba.varianteId);
+        if (variante?.portada?.id !== prueba.mediaId) throw new Error('La variante ya no conserva la foto confirmada.');
         const prod =
           (await docs.findOne({ documentId, status: 'published', fields: ['id_original', 'nombre'] })) ||
           (await docs.findOne({ documentId, status: 'draft', fields: ['id_original', 'nombre'] }));

@@ -378,17 +378,25 @@ module.exports = {
     if (!verificarAdmin(ctx)) return noAuth(ctx);
 
     const { documentId, varianteId } = ctx.params;
-    const indexVariante = parseInt(varianteId, 10);
+    const indexVariante = Number(varianteId);
+
+    if (!/^\d+$/.test(varianteId) || !Number.isSafeInteger(indexVariante)) {
+      return ctx.badRequest('El índice de variante no es válido.');
+    }
 
     try {
       const productoActual = await strapi.documents(UID_PRODUCTO).findOne({
         documentId,
         populate: ['variantes', 'variantes.portada'],
-        status: 'published',
+        status: 'draft',
       });
 
       if (!productoActual?.variantes?.length) {
         return ctx.badRequest('El producto no tiene variantes.');
+      }
+
+      if (!productoActual.variantes[indexVariante]) {
+        return ctx.badRequest('La variante indicada no existe.');
       }
 
       const variantes = productoActual.variantes.map((v, idx) => {

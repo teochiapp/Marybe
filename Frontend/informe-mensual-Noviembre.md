@@ -90,3 +90,32 @@ Te voy pasando los prompts aqui y cuando termines dejas escrito los cambios abaj
 - La importación de Precios por Proveedor ahora guarda el SKU vacío cuando se borra la celda, incluso si solo contiene espacios. Se conservan los SKU/EAN de las variantes.
 - Prueba de borrado, exportación y reimportación sin cambios; actualizado el mock de categorías con findOne, requerido por la importación actual.
 - Validación: 2 pruebas específicas de SKU aprobadas. Suite completa: 36/38; dos fallas ajenas al cambio (lectura de richText en encabezado y expectativa de portada como objeto en vez de ID). No desplegado.
+
+### Diagnóstico de tarjetas con muchas variantes (27/11)
+- Revisado CatalogoProductCard, CatalogoProductGrid y VariantSelector: el selector compacto limita por cantidad de opciones, pero permite múltiples líneas; la grilla iguala la altura de la fila y extiende las tarjetas vecinas.
+- Propuesta pendiente de implementación: mantener botones para pocas presentaciones cortas; usar un selector desplegable con búsqueda para muchas opciones o nombres largos; evitar mostrar tamaño y color por separado si representan la misma elección. Revisar los datos antes de deduplicar etiquetas como «NEGRO / NEGRO / NEGRO».
+- Reservar un área compacta uniforme para variantes, alinear precios y botones, y abrir las opciones fuera del flujo para no aumentar la altura de la tarjeta. Conservar la selección real, stock, precio e imagen asociados.
+- Validación: inspección de código y captura suministrada; sin cambios funcionales ni pruebas ejecutadas. La duplicación en los datos del producto no fue verificada contra la API.
+
+### Corrección del borrado de portada de variante en el Editor (27/11)
+- Causa confirmada en el controlador: el borrado leía componentes de la versión publicada y los enviaba al update del borrador, provocando «Some of the provided components in variantes are not related to the entity».
+- Se consulta explícitamente el borrador antes de quitar la portada y se rechazan índices inválidos o inexistentes. Se mantiene el flujo existente de actualización y publicación del Editor.
+- Validación: node --test tests/editor-variant-cover.integration.test.js, 1/1 prueba aprobada con Strapi y SQLite aislado. Verifica IDs diferentes entre versiones, borrado sucesivo de dos portadas, conservación de variantes/precios/stock y del archivo compartido en Media Library, y rechazo de índices inválidos y solicitudes sin autenticación.
+- No desplegado ni verificado en el editor de producción.
+
+### Diagnóstico de herencia involuntaria de imágenes al importar (27/11)
+- Confirmado en heredarPortadasDePadres: la copia se ejecuta al procesar variantes durante importaciones comunes, sin una opción explícita de conversión. También alcanza variantes existentes sin portada y puede reponer una foto quitada desde el Editor.
+- Busca primero ID Variante contra ID de producto; solamente si no encuentra candidato busca SKU/EAN contra SKU de producto. El índice abarca productos publicados y borradores, sin restringir por proveedor o nombre.
+- Riesgo adicional: los IDs automáticos de variantes evitan IDs de variantes usados, pero no los IDs de productos padre; una coincidencia numérica accidental puede seleccionar la foto de otro producto y tiene prioridad sobre el SKU.
+- Conserva una portada existente. La copia no requiere tocar «Eliminar viejo»: ese botón elimina el producto de origen mediante una operación posterior. La guía es imprecisa: SKU/EAN se compara con SKU del producto, no con su ID original.
+- Validación: 1/1 prueba existente «variantes nuevas heredan portada» aprobada. Sin cambio funcional en este diagnóstico; no se verificó el producto concreto ni su archivo/log de importación.
+- Propuesta: hacer explícita la conversión con revisión de producto origen, variante destino y foto antes de aplicar; impedir que un ID autogenerado sea evidencia de conversión.
+
+### Conversión explícita de producto a variante con revisión de foto (27/11)
+- Las importaciones General y de Proveedor conservan las portadas existentes y ya no copian fotos por coincidencias de ID o SKU. Devuelven propuestas pendientes para revisar; los IDs autogenerados no se usan como evidencia de un producto de origen. Se omiten propuestas del propio padre y de productos que fallaron al guardar.
+- El resultado de Importación Admin muestra foto, producto origen, producto destino, ID/SKU de variante, tamaño y color. Cada propuesta permite «Confirmar conversión y copiar foto» o «Descartar». Revisar o descartar no modifica imágenes.
+- El endpoint autenticado de confirmación revalida origen, media y variante, rechaza destinos con foto o datos de identificación diferentes y actualiza/publica usando los componentes del borrador dentro de una transacción.
+- «Eliminar viejo» sigue siendo una acción posterior: requiere un comprobante firmado de conversión confirmada y verifica que la variante publicada conserve la foto. El archivo queda en Media Library. Las propuestas restantes del mismo origen bloquean su eliminación desde la interfaz hasta confirmarlas o descartarlas.
+- Validación: Frontend 6/6 pruebas aprobadas; backend focalizadas 2/2; integración real con Strapi/SQLite aislado 4/4 (incluye tres subpruebas). ESLint sin errores ni advertencias del código; sintaxis y diff verificados.
+- La suite completa de Excel conserva dos fallas preexistentes: encabezado richText esperado como string y portada esperada como objeto en vez de ID. No se modificaron esas pruebas ajenas al cambio.
+- Pendiente despliegue conjunto de frontend/backend y revisión visual en navegador. No se repararon automáticamente imágenes heredadas en importaciones anteriores.

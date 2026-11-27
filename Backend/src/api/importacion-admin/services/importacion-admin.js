@@ -817,7 +817,7 @@ async function cargarIndiceSkusExistentes(strapi) {
         fields: ['id_original', 'sku', 'nombre', 'proveedor'],
         populate: {
           variantes: { fields: ['id_original'] },
-          portada: { fields: ['id'] },
+          portada: { fields: ['id', 'url', 'formats'] },
         },
         status,
         start,
@@ -840,6 +840,8 @@ async function cargarIndiceSkusExistentes(strapi) {
           nombre: String(prod.nombre || '').trim(),
           proveedor: String(prod.proveedor || '').trim(),
           mediaId,
+          portada: prod.portada,
+          status,
         };
 
         const normProdId = normalizarSku(prodId);
@@ -881,14 +883,15 @@ async function cargarIndiceSkusExistentes(strapi) {
   return { usedVariantIds, maxVariantIdNum, origenPorIdOriginal, origenPorSku };
 }
 
-function heredarPortadasDePadres(variantes, {
+function proponerConversiones(variantes, {
   idOriginalDestino,
   documentIdDestino = null,
   nombreDestino = '',
   existingById = null,
   skuIndex,
-  padresConvertidosMap,
+  conversionesPendientesMap,
   addLog,
+  idsAutomaticos,
 }) {
   if (!Array.isArray(variantes) || variantes.length === 0) return;
   const normDestinoId = normalizarSku(idOriginalDestino);
@@ -905,37 +908,33 @@ function heredarPortadasDePadres(variantes, {
       v.portada = portadaExistente;
       continue;
     }
-    if ('portada' in v) delete v.portada;
-
-    const keyId = normalizarSku(v.id_original);
+    const keyId = idsAutomaticos.has(v.id_original) ? '' : normalizarSku(v.id_original);
     const keySku = normalizarSku(v.sku_ean);
     let candidato = keyId ? skuIndex.origenPorIdOriginal?.get(keyId) : null;
     if (!candidato && keySku) {
       candidato = skuIndex.origenPorSku?.get(keySku) || null;
     }
-    if (!candidato) continue;
+    if (!candidato?.mediaId || !candidato.documentId || esMismoProducto(candidato)) continue;
 
-    const esPropioPadre = esMismoProducto(candidato);
-    if (candidato.mediaId) {
-      v.portada = candidato.mediaId;
-      addLog(
-        `🖼️ Variante "${v.id_original || v.sku_ean}" de producto ${idOriginalDestino} heredó portada (mediaId ${candidato.mediaId}) del producto padre ${candidato.id_original}${candidato.nombre ? ` ("${candidato.nombre}")` : ''}`
-      );
-    }
-
-    if (!esPropioPadre && candidato.documentId && (!oldV || candidato.mediaId) && !padresConvertidosMap.has(candidato.documentId)) {
-      padresConvertidosMap.set(candidato.documentId, {
+    const key = `${candidato.documentId}:${idOriginalDestino}:${v.id_original}`;
+    if (!conversionesPendientesMap.has(key)) {
+      conversionesPendientesMap.set(key, {
         documentId: candidato.documentId,
         id_original: candidato.id_original,
         nombre: candidato.nombre,
         proveedor: candidato.proveedor,
         sku: candidato.sku,
-        portadaHeredada: Boolean(candidato.mediaId),
+        mediaId: candidato.mediaId,
+        portada: candidato.portada,
+        origenStatus: candidato.status,
         destinoIdOriginal: idOriginalDestino,
         destinoNombre: nombreDestino,
         varianteId: v.id_original || '',
         varianteSku: v.sku_ean || '',
+        volumen: v.volumen || '',
+        color: v.color_nombre || '',
       });
+      addLog(`Conversión pendiente de revisión: producto ${candidato.id_original} → variante ${v.id_original} de ${idOriginalDestino}. No se copió la portada.`);
     }
   }
 }
@@ -1112,6 +1111,7 @@ async function ejecutarUpsert(
       }
     }
   }
+  const idsAutomaticos = new Set();
   const asignarIdsAutomaticos = (lista, extraExistentes = []) => {
     if (!Array.isArray(lista) || lista.length === 0) return;
     const bloqueados = new Set(usedVariantIds);
@@ -1126,6 +1126,7 @@ async function ejecutarUpsert(
       } while (bloqueados.has(String(nextVariantIdNum)));
       const nuevoId = String(nextVariantIdNum);
       v.id_original = nuevoId;
+      idsAutomaticos.add(nuevoId);
       bloqueados.add(nuevoId);
       usedVariantIds.add(nuevoId);
     }
@@ -1137,7 +1138,7 @@ async function ejecutarUpsert(
   let errores   = 0;
   const erroresList = [];
   const actualizadosDetalle = [];
-  const padresConvertidosMap = new Map();
+  const conversionesPendientesMap = new Map();
 
   for (let i = 0; i < productos.length; i += BATCH_SIZE) {
     const batch = productos.slice(i, i + BATCH_SIZE);
@@ -1403,13 +1404,14 @@ async function ejecutarUpsert(
             }));
           }
           if (Array.isArray(productoData.variantes)) {
-            heredarPortadasDePadres(productoData.variantes, {
+            proponerConversiones(productoData.variantes, {
               idOriginalDestino: idOriginal,
               documentIdDestino: existente.documentId,
               nombreDestino: productoData.nombre || existente.nombre || p.nombre || '',
               existingById: oldById,
               skuIndex,
-              padresConvertidosMap,
+              conversionesPendientesMap,
+              idsAutomaticos,
               addLog,
             });
           }
@@ -1458,11 +1460,12 @@ async function ejecutarUpsert(
             asignarIdsAutomaticos(productoData.variantes);
           }
           if (Array.isArray(productoData.variantes)) {
-            heredarPortadasDePadres(productoData.variantes, {
+            proponerConversiones(productoData.variantes, {
               idOriginalDestino: idOriginal,
               nombreDestino: productoData.nombre || p.nombre || '',
               skuIndex,
-              padresConvertidosMap,
+              conversionesPendientesMap,
+              idsAutomaticos,
               addLog,
             });
           }
@@ -1475,6 +1478,9 @@ async function ejecutarUpsert(
           creados++;
         }
       } catch (err) {
+        for (const [key, propuesta] of conversionesPendientesMap) {
+          if (propuesta.destinoIdOriginal === (p.id_original || '').trim()) conversionesPendientesMap.delete(key);
+        }
         errores++;
         const msg = `Fila ${p._excelRow || '?'} · producto ${idOriginal}${p.nombre ? ` (${p.nombre.substring(0, 40)})` : ''}: ${traducirErrorValidacion(err.message)}`;
         erroresList.push(msg);
@@ -1508,7 +1514,8 @@ async function ejecutarUpsert(
     sinCambios,
     errores,
     erroresList,
-    padresConvertidos: [...padresConvertidosMap.values()],
+    conversionesPendientes: [...conversionesPendientesMap.values()],
+    padresConvertidos: [],
     tiempoSegundos: parseFloat(elapsed),
     log,
   };
@@ -1692,7 +1699,52 @@ async function migrarClasificacionesExistentes(strapi, offset = 0, limit = 500) 
   };
 }
 
+async function confirmarConversion(strapi, conversion) {
+  const fail = (message, status = 409) => { throw Object.assign(new Error(message), { status }); };
+  if (!conversion || typeof conversion.documentId !== 'string' ||
+      typeof conversion.destinoIdOriginal !== 'string' || typeof conversion.varianteId !== 'string' ||
+      !conversion.varianteId || !Number.isSafeInteger(conversion.mediaId) || conversion.mediaId <= 0 ||
+      !['published', 'draft'].includes(conversion.origenStatus)) {
+    fail('La conversión no es válida.', 400);
+  }
+  return strapi.db.transaction(async () => {
+    const docs = strapi.documents(UID_PRODUCTO);
+    const origen = await docs.findOne({ documentId: conversion.documentId, status: conversion.origenStatus, populate: ['portada'] });
+    if (!origen || normalizarPortadaId(origen.portada) !== conversion.mediaId ||
+        origen.id_original !== conversion.id_original || origen.nombre !== conversion.nombre) {
+      fail('El producto de origen o su foto cambiaron. Volvé a revisar la conversión.');
+    }
+    const destinos = await docs.findMany({ filters: { id_original: conversion.destinoIdOriginal }, status: 'published', limit: 2 });
+    if (destinos.length !== 1 || destinos[0].documentId === origen.documentId) fail('El producto de destino no es válido.');
+    const documentId = destinos[0].documentId;
+    const [draft, published] = await Promise.all(['draft', 'published'].map(status => docs.findOne({
+      documentId, status, populate: ['variantes', 'variantes.portada'],
+    })));
+    for (const producto of [draft, published]) {
+      const matches = (producto?.variantes || []).filter(v => v.id_original === conversion.varianteId);
+      if (matches.length !== 1 || normalizarPortadaId(matches[0].portada) !== null ||
+          String(matches[0].sku_ean || '') !== conversion.varianteSku ||
+          String(matches[0].volumen || '') !== conversion.volumen ||
+          String(matches[0].color_nombre || '') !== conversion.color || producto.nombre !== conversion.destinoNombre) {
+        fail('La variante de destino cambió o ya tiene foto. Volvé a revisar la conversión.');
+      }
+    }
+    await docs.update({ documentId, data: { variantes: draft.variantes.map(v => (
+      v.id_original === conversion.varianteId ? { id: v.id, portada: conversion.mediaId } : { id: v.id }
+    )) } });
+    await docs.publish({ documentId });
+    const { getJwtSecret } = require('../../../utils/admin-auth');
+    const reciboEliminacion = require('jsonwebtoken').sign({
+      purpose: 'conversion-confirmada', origen: origen.documentId, destino: documentId,
+      varianteId: conversion.varianteId, mediaId: conversion.mediaId,
+    }, getJwtSecret(strapi), { expiresIn: '24h' });
+    strapi.log.info(`[ImportAdmin] Conversión confirmada: ${origen.documentId} → ${documentId}/${conversion.varianteId}`);
+    return { ...conversion, portadaHeredada: true, reciboEliminacion };
+  });
+}
+
 module.exports = () => ({
+  confirmarConversion,
   procesarImportacion,
   upsertCategoria,
   guardarArchivo,

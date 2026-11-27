@@ -3,6 +3,7 @@ import axios from 'axios';
 import './ImportacionAdmin.css';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:1337';
+const conversionKey = item => `${item.documentId}:${item.destinoIdOriginal}:${item.varianteId}`;
 
 // ─── Componente principal ──────────────────────────────────────────────────────
 export default function ImportacionAdmin() {
@@ -36,6 +37,8 @@ export default function ImportacionAdmin() {
   const [padresEliminados, setPadresEliminados] = useState([]);
   const [eliminandoPadres, setEliminandoPadres] = useState(false);
   const [errorEliminarPadres, setErrorEliminarPadres] = useState('');
+  const [confirmandoConversion, setConfirmandoConversion] = useState('');
+  const [errorConversion, setErrorConversion] = useState('');
 
   // Verificación state
   const [verificando, setVerificando] = useState(false);
@@ -89,14 +92,16 @@ export default function ImportacionAdmin() {
     setDragging(false);
   }, []);
 
-  const handleDrop = useCallback((e) => {
+  const handleDrop = (e) => {
     e.preventDefault();
     setDragging(false);
+    if (confirmandoConversion || eliminandoPadres || uploading) return;
     const dropped = e.dataTransfer.files?.[0];
     if (dropped) validarYSetArchivo(dropped);
-  }, []);
+  };
 
   const validarYSetArchivo = (file) => {
+    if (confirmandoConversion || eliminandoPadres || uploading) return;
     setResultado(null);
     setUploadError('');
     if (!file.name.endsWith('.xlsx')) {
@@ -113,12 +118,13 @@ export default function ImportacionAdmin() {
 
   // ─── Importación ─────────────────────────────────────────────────────────────
   const handleImportar = async () => {
-    if (!archivo) return;
+    if (!archivo || confirmandoConversion || eliminandoPadres) return;
     setUploading(true);
     setUploadError('');
     setResultado(null);
     setPadresEliminados([]);
     setErrorEliminarPadres('');
+    setErrorConversion('');
     setProgreso(0);
 
     const formData = new FormData();
@@ -164,6 +170,23 @@ export default function ImportacionAdmin() {
     }
   };
 
+  const handleConfirmarConversion = async (conversion) => {
+    setConfirmandoConversion(conversionKey(conversion));
+    setErrorConversion('');
+    try {
+      const res = await axios.post(`${API_URL}/api/importacion-admin/confirmar-conversion`,
+        { confirmar: true, conversion }, { headers: { Authorization: `Bearer ${token}` } });
+      setResultado(prev => prev ? ({ ...prev, datos: { ...prev.datos,
+        conversionesPendientes: prev.datos.conversionesPendientes.filter(item => conversionKey(item) !== conversionKey(conversion)),
+        padresConvertidos: [...(prev.datos.padresConvertidos || []).filter(item => item.documentId !== conversion.documentId), res.data.conversion],
+      } }) : prev);
+    } catch (err) {
+      setErrorConversion(err.response?.data?.error?.message || err.message || 'No se pudo confirmar la conversión.');
+    } finally {
+      setConfirmandoConversion('');
+    }
+  };
+
   const handleEliminarPadresMigrados = async (documentIds) => {
     if (!Array.isArray(documentIds) || documentIds.length === 0) return;
     setEliminandoPadres(true);
@@ -171,7 +194,9 @@ export default function ImportacionAdmin() {
     try {
       const res = await axios.post(
         `${API_URL}/api/importacion-admin/eliminar-padres-migrados`,
-        { documentIds },
+        { documentIds, recibos: Object.fromEntries(documentIds.map(id => [id,
+          resultado.datos.padresConvertidos.find(item => item.documentId === id)?.reciboEliminacion,
+        ])) },
         { headers: { Authorization: `Bearer ${token}` } }
       );
       const idsOk = (res.data?.eliminados || []).map(item => item.documentId);
@@ -428,6 +453,7 @@ export default function ImportacionAdmin() {
             ref={fileInputRef}
             id="input-excel"
             type="file"
+            disabled={uploading || !!confirmandoConversion || eliminandoPadres}
             accept=".xlsx"
             className="ia-file-input"
             onChange={handleFileChange}
@@ -550,9 +576,42 @@ export default function ImportacionAdmin() {
               Tiempo total: <strong>{resultado.datos?.tiempoSegundos}s</strong>
             </p>
 
+            {resultado.datos?.conversionesPendientes?.length > 0 && (
+              <section className="ia-migrados" aria-label="Revisar conversiones">
+                <h4 className="ia-migrados-title">Revisar conversión de productos a variantes</h4>
+                <p className="ia-migrados-desc">La importación no copió estas fotos. Revisá el origen y el destino antes de confirmar cada conversión. El producto viejo se conserva hasta que elijas eliminarlo.</p>
+                {errorConversion && <p role="alert" className="ia-migrados-error">{errorConversion}</p>}
+                <ul className="ia-migrados-list">
+                  {resultado.datos.conversionesPendientes.map(item => {
+                    const photoUrl = item.portada?.formats?.small?.url || item.portada?.url;
+                    return (
+                      <li key={conversionKey(item)} className="ia-migrados-item">
+                        {photoUrl && <img className="ia-conversion-foto" src={new URL(photoUrl, API_URL).href} alt={`Foto a copiar de ${item.nombre}`} loading="lazy" />}
+                        <div className="ia-migrados-info">
+                          <strong>Origen: {item.nombre} (ID {item.id_original})</strong>
+                          <span>SKU origen: {item.sku || 'Sin SKU'}</span>
+                          <strong>Destino: {item.destinoNombre} (ID {item.destinoIdOriginal})</strong>
+                          <span>Variante {item.varianteId} · SKU {item.varianteSku || 'Sin SKU'} · {item.volumen || 'Sin tamaño'} · {item.color || 'Sin color'}</span>
+                        </div>
+                        <div className="ia-conversion-acciones">
+                          <button type="button" className="ia-migrados-btn" disabled={!!confirmandoConversion || !photoUrl || eliminandoPadres} onClick={() => handleConfirmarConversion(item)}>
+                            {confirmandoConversion === conversionKey(item) ? 'Copiando foto...' : 'Confirmar conversión y copiar foto'}
+                          </button>
+                          <button type="button" className="ia-migrados-btn" disabled={!!confirmandoConversion} onClick={() => setResultado(prev => ({ ...prev, datos: { ...prev.datos,
+                            conversionesPendientes: prev.datos.conversionesPendientes.filter(c => conversionKey(c) !== conversionKey(item)),
+                          } }))}>Descartar</button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
             {resultado.datos?.padresConvertidos?.length > 0 && (() => {
               const pendientes = resultado.datos.padresConvertidos.filter(
-                item => !padresEliminados.includes(item.documentId)
+                item => !padresEliminados.includes(item.documentId) &&
+                  !resultado.datos.conversionesPendientes?.some(c => c.documentId === item.documentId)
               );
               return (
                 <div className="ia-migrados">
@@ -564,7 +623,7 @@ export default function ImportacionAdmin() {
                       <button
                         type="button"
                         className="ia-migrados-btn ia-migrados-btn--bulk"
-                        disabled={eliminandoPadres}
+                        disabled={eliminandoPadres || !!confirmandoConversion}
                         onClick={() => handleEliminarPadresMigrados(pendientes.map(i => i.documentId))}
                       >
                         {eliminandoPadres ? 'Eliminando...' : `Eliminar todos los viejos (${pendientes.length})`}
@@ -607,7 +666,7 @@ export default function ImportacionAdmin() {
                             <button
                               type="button"
                               className="ia-migrados-btn"
-                              disabled={eliminandoPadres}
+                              disabled={eliminandoPadres || !!confirmandoConversion || resultado.datos.conversionesPendientes?.some(c => c.documentId === item.documentId)}
                               onClick={() => handleEliminarPadresMigrados([item.documentId])}
                             >
                               Eliminar viejo
@@ -652,7 +711,7 @@ export default function ImportacionAdmin() {
           type="button"
           className="ia-btn ia-btn--primary ia-btn--full"
           onClick={handleImportar}
-          disabled={!archivo || uploading}
+          disabled={!archivo || uploading || !!confirmandoConversion || eliminandoPadres}
         >
           {uploading
             ? <><span className="ia-spinner" aria-hidden="true" /> Importando productos...</>

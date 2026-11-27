@@ -1175,7 +1175,7 @@ test('cancela toda la importacion antes de guardar si hay ID padre repetido sin 
   }
 });
 
-test('variantes nuevas heredan portada.id de un producto padre existente por id_original o sku_ean y reportan padresConvertidos', async () => {
+test('importar propone conversiones sin copiar fotos ni usar IDs autogenerados como origen', async () => {
   const destino = {
     id: 1,
     documentId: 'doc-destino',
@@ -1210,7 +1210,7 @@ test('variantes nuevas heredan portada.id de un producto padre existente por id_
     sku: 'SKU-VIEJO-1',
     nombre: 'Perfume Viejo Por ID',
     proveedor: 'Proveedor, S.A.',
-    portada: { id: 501 },
+    portada: { id: 501, url: '/uploads/origen-id.webp' },
     variantes: [],
   };
   const padrePorSku = {
@@ -1220,11 +1220,12 @@ test('variantes nuevas heredan portada.id de un producto padre existente por id_
     sku: 'EAN-VIEJO-2',
     nombre: 'Perfume Viejo Por SKU',
     proveedor: 'Proveedor, S.A.',
-    portada: { id: 502 },
+    portada: { id: 502, url: '/uploads/origen-sku.webp' },
     variantes: [],
   };
 
-  const todos = [destino, padrePorId, padrePorSku];
+  const colisionAuto = { ...padrePorId, id: 4, documentId: 'doc-colision', id_original: '1', sku: 'SKU-OTRO', portada: { id: 503, url: '/uploads/incorrecta.webp' } };
+  const todos = [destino, padrePorId, padrePorSku, colisionAuto];
   const updates = [];
   const strapi = {
     log: { info() {}, error() {} },
@@ -1293,21 +1294,23 @@ test('variantes nuevas heredan portada.id de un producto padre existente por id_
   const vMigSku = variantesFinales.find(v => v.sku_ean === 'EAN-VIEJO-2');
   const vPropioPadre = variantesFinales.find(v => v.sku_ean === 'SKU-DEST');
 
-  assert.equal(vExist.portada, 99, 'debe conservar portada existente como ID numérico');
-  assert.equal(vMigId.portada, 501, 'debe heredar portada por coincidencia de id_original');
-  assert.equal(vMigSku.portada, 502, 'debe heredar portada por coincidencia de sku_ean');
-  assert.equal(vPropioPadre.portada, 10, 'debe heredar portada del propio padre sin marcarlo para eliminar');
-  assert.equal(res.padresConvertidos.length, 2);
+  assert.equal(vExist.portada.id ?? vExist.portada, 99, 'debe conservar portada existente');
+  assert.equal(vMigId.portada, undefined, 'no debe copiar fotos al importar');
+  assert.equal(vMigSku.portada, undefined, 'no debe copiar fotos por SKU al importar');
+  assert.equal(vMigSku.id_original, '1', 'el ID automático coincide con un padre ajeno');
+  assert.equal(vPropioPadre.portada, undefined, 'tampoco debe copiar fotos del propio padre');
+  assert.deepEqual(res.padresConvertidos, []);
+  assert.equal(res.conversionesPendientes.length, 2);
   assert.deepEqual(
-    res.padresConvertidos.map(p => ({ documentId: p.documentId, portadaHeredada: p.portadaHeredada })).sort((a, b) => a.documentId.localeCompare(b.documentId)),
+    res.conversionesPendientes.map(p => ({ documentId: p.documentId, mediaId: p.mediaId, url: p.portada.url })).sort((a, b) => a.documentId.localeCompare(b.documentId)),
     [
-      { documentId: 'doc-viejo-id', portadaHeredada: true },
-      { documentId: 'doc-viejo-sku', portadaHeredada: true },
+      { documentId: 'doc-viejo-id', mediaId: 501, url: '/uploads/origen-id.webp' },
+      { documentId: 'doc-viejo-sku', mediaId: 502, url: '/uploads/origen-sku.webp' },
     ]
   );
 });
 
-test('controller eliminarPadresMigrados elimina productos padre viejos autenticados', async () => {
+test('controller eliminarPadresMigrados exige un recibo de conversión y conserva el borrado separado', async () => {
   const controller = require('../src/api/importacion-admin/controllers/importacion-admin');
   const deleted = [];
   const prevStrapi = global.strapi;
@@ -1320,6 +1323,7 @@ test('controller eliminarPadresMigrados elimina productos padre viejos autentica
       assert.equal(uid, PRODUCTO);
       return {
         async findOne({ documentId }) {
+          if (documentId === 'doc-destino') return { documentId, variantes: [{ id_original: 'V1', portada: { id: 501 } }] };
           return documentId === 'doc-viejo-1' ? { documentId, id_original: 'OLD-1', nombre: 'Viejo 1' } : null;
         },
         async delete({ documentId }) {
@@ -1334,7 +1338,9 @@ test('controller eliminarPadresMigrados elimina productos padre viejos autentica
     const ctx = {
       request: {
         header: { authorization: `Bearer ${token}` },
-        body: { documentIds: ['doc-viejo-1', 'doc-inexistente'] },
+        body: { documentIds: ['doc-viejo-1', 'doc-inexistente'], recibos: {
+          'doc-viejo-1': jwt.sign({ purpose: 'conversion-confirmada', origen: 'doc-viejo-1', destino: 'doc-destino', varianteId: 'V1', mediaId: 501 }, secret),
+        } },
       },
       unauthorized: msg => ({ status: 401, msg }),
       badRequest: msg => ({ status: 400, msg }),

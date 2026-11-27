@@ -106,5 +106,11 @@ module.exports = {
         tags: ['Admin'],
       },
     },
+    {
+      method: 'POST',
+      path: '/importacion-admin/confirmar-conversion',
+      handler: 'importacion-admin.confirmarConversion',
+      config: { auth: false, description: 'Confirma una conversión revisada y copia su portada', tags: ['Admin'] },
+    },
   ],
 };

@@ -59,6 +59,7 @@ test('muestra productos padre pasados a variantes y permite eliminarlos desde el
           nombre: 'Perfume Viejo',
           sku: 'EAN-OLD-1',
           portadaHeredada: true,
+          reciboEliminacion: 'recibo-confirmado',
           destinoIdOriginal: 'P-DEST',
           destinoNombre: 'Perfume Destino',
         },
@@ -81,9 +82,52 @@ test('muestra productos padre pasados a variantes y permite eliminarlos desde el
   await waitFor(() =>
     expect(axios.post).toHaveBeenLastCalledWith(
       expect.stringContaining('/api/importacion-admin/eliminar-padres-migrados'),
-      { documentIds: ['doc-viejo-1'] },
+      { documentIds: ['doc-viejo-1'], recibos: { 'doc-viejo-1': 'recibo-confirmado' } },
       expect.objectContaining({ headers: { Authorization: 'Bearer test-token' } })
     )
   );
   expect(await screen.findByText('✅ Eliminado')).toBeInTheDocument();
+});
+
+const propuesta = {
+  documentId: 'origen', id_original: 'OLD', nombre: 'Producto origen', sku: 'EAN-OLD',
+  mediaId: 501, portada: { id: 501, url: '/uploads/revisar.webp' }, origenStatus: 'published',
+  destinoIdOriginal: 'DEST', destinoNombre: 'Producto destino',
+  varianteId: 'VAR', varianteSku: 'EAN-VAR', volumen: '100 ml', color: 'Rojo',
+};
+
+test('revisa origen, destino y foto y solo copia al confirmar explícitamente', async () => {
+  await upload({ ok: true, datos: { conversionesPendientes: [propuesta], padresConvertidos: [] } });
+  expect(await screen.findByRole('region', { name: 'Revisar conversiones' })).toBeInTheDocument();
+  expect(screen.getByText('Origen: Producto origen (ID OLD)')).toBeInTheDocument();
+  expect(screen.getByText('Destino: Producto destino (ID DEST)')).toBeInTheDocument();
+  expect(screen.getByRole('img', { name: 'Foto a copiar de Producto origen' })).toHaveAttribute('src', expect.stringContaining('/uploads/revisar.webp'));
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Eliminar viejo' })).not.toBeInTheDocument();
+  axios.post.mockResolvedValueOnce({ data: { ok: true, conversion: { ...propuesta, portadaHeredada: true, reciboEliminacion: 'confirmado' } } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar conversión y copiar foto' }));
+  await waitFor(() => expect(axios.post).toHaveBeenLastCalledWith(
+    expect.stringContaining('/confirmar-conversion'), { confirmar: true, conversion: propuesta },
+    expect.objectContaining({ headers: { Authorization: 'Bearer test-token' } }),
+  ));
+  expect(await screen.findByRole('button', { name: 'Eliminar viejo' })).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Revisar conversiones' })).not.toBeInTheDocument();
+  expect(axios.post).toHaveBeenCalledTimes(2);
+});
+
+test('descartar una propuesta no copia fotos ni habilita el borrado del origen', async () => {
+  await upload({ ok: true, datos: { conversionesPendientes: [propuesta], padresConvertidos: [] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Descartar' }));
+  expect(screen.queryByRole('region', { name: 'Revisar conversiones' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Eliminar viejo' })).not.toBeInTheDocument();
+  expect(axios.post).toHaveBeenCalledTimes(1);
+});
+
+test('una conversión rechazada conserva la propuesta y no habilita eliminar el origen', async () => {
+  await upload({ ok: true, datos: { conversionesPendientes: [propuesta], padresConvertidos: [] } });
+  axios.post.mockRejectedValueOnce({ response: { data: { error: { message: 'La variante ya tiene foto.' } } } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirmar conversión y copiar foto' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('La variante ya tiene foto.');
+  expect(screen.getByRole('region', { name: 'Revisar conversiones' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Eliminar viejo' })).not.toBeInTheDocument();
 });

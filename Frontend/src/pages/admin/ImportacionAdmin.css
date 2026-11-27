@@ -839,6 +839,21 @@
   flex: 1;
 }
 
+.ia-conversion-foto {
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
+  background: white;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.ia-conversion-acciones {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .ia-migrados-name-row {
   display: flex;
   align-items: center;
